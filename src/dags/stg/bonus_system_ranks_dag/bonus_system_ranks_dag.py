@@ -12,7 +12,7 @@ log = logging.getLogger(__name__)
 
 @dag(
     schedule_interval='0/15 * * * *',  # Задаем расписание выполнения дага - каждый 15 минут.
-    start_date=pendulum.datetime(2022, 5, 5, tz="UTC"),
+    start_date=pendulum.datetime(2022, 1, 1, tz="UTC"),
     catchup=False, 
     tags=[ 'stg', 'origin'], 
     is_paused_upon_creation=True 

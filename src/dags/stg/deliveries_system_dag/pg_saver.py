@@ -46,21 +46,24 @@ class PgSaver:
                 )
     
     
-    def save_deliveries(self, conn: Connection, id: str, update_ts: datetime, val: Any):
+    def save_deliveries(self, conn: Connection, id: str, restaurant_id: str, update_ts: datetime, val: Any,):
         str_val = json2str(val)
         with conn.cursor() as cur:
             cur.execute(
                 """
-                    INSERT INTO stg.deliveriessystem_deliveries(object_id, object_value, update_ts)
-                    VALUES (%(id)s, %(val)s, %(update_ts)s)
-                    ON CONFLICT (object_id) DO UPDATE
+                    INSERT INTO stg.deliveriessystem_deliveries(
+                        object_id, restaurant_id, object_value, update_ts
+                    )
+                    VALUES (%(id)s, %(restaurant_id)s, %(val)s, %(update_ts)s)
+                    ON CONFLICT (restaurant_id, object_id) DO UPDATE
                     SET
                         object_value = EXCLUDED.object_value,
-                        update_ts = EXCLUDED.update_ts;
+                        update_ts    = EXCLUDED.update_ts;
                 """,
                 {
-                    "id": id,
-                    "val": str_val,
-                    "update_ts": update_ts
-                }
+                    "id":            id,
+                    "restaurant_id": restaurant_id,
+                    "val":           str_val,
+                    "update_ts":     update_ts,
+                },
             )

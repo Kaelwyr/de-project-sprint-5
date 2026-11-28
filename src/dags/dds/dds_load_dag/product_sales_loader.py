@@ -131,8 +131,7 @@ class ProductSalesDestRepository:
                         %(total_sums)s::numeric[],
                         %(bonus_payments)s::numeric[],
                         %(bonus_grants)s::numeric[]
-                    ) AS u(product_id, order_id, "count", price, total_sum,
-                           bonus_payment, bonus_grant)
+                    ) AS u(product_id, order_id, "count", price, total_sum, bonus_payment, bonus_grant)
                     ON CONFLICT (order_id, product_id) DO UPDATE
                     SET
                         "count"       = EXCLUDED."count",
