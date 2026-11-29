@@ -1,25 +1,357 @@
-# Проект 5-го спринта
+# DWH для расчётов с курьерами
 
-### Описание
-Репозиторий предназначен для сдачи проекта 5-го спринта
+## О проекте
 
-### Как работать с репозиторием
-1. В вашем GitHub-аккаунте автоматически создастся репозиторий `de-project-sprint-5` после того, как вы привяжете свой GitHub-аккаунт на Платформе.
-2. Скопируйте репозиторий на свой локальный компьютер, в качестве пароля укажите ваш `Access Token` (получить нужно на странице [Personal Access Tokens](https://github.com/settings/tokens)):
-	* `git clone https://github.com/{{ username }}/de-project-sprint-5.git`
-3. Перейдите в директорию с проектом: 
-	* `cd de-project-sprint-5`
-4. Выполните проект и сохраните получившийся код в локальном репозитории:
-	* `git add .`
-	* `git commit -m 'my best commit'`
-5. Обновите репозиторий в вашем GutHub-аккаунте:
-	* `git push origin main`
+Проект реализует многослойное хранилище данных (DWH) для расчётов с курьерами сервиса доставки. Задача — построить витрину `cdm.dm_courier_ledger`, из которой бизнес получает готовые суммы выплат каждому курьеру за расчётный месяц.
 
-### Структура репозитория
-- `/src/dags`
+**Стек:** Python 3.9, Apache Airflow 2.3.0, PostgreSQL, MongoDB, REST API.
 
-### Как запустить контейнер
-Запустите локально команду:
+---
+
+## 1. Требования к системе
+
+### 1.1 Бизнес-требования
+
+- **Целевая витрина:** `cdm.dm_courier_ledger` — суммы выплат каждому курьеру за предыдущий месяц.
+- **Расчётное число:** 10-е число каждого месяца (в текущей реализации не влияет — витрина пересчитывается по батчам из DDS).
+- **Период расчёта:** определяется по **дате оформления заказа**, а не по дате доставки. Заказ, оформленный `31.01 23:55` и доставленный `01.02 00:15`, попадает в январский отчёт.
+- **Средний рейтинг курьера** за месяц не должен занижаться, если часть оценок отсутствует (NULL в `rate`).
+- **Правила начисления:**
+  - `order_processing_fee = orders_total_sum * 0.25`
+  - `courier_order_sum` — по бакетам среднего рейтинга, применённым к **каждому заказу**:
+    - `rate_avg < 4.0` → `GREATEST(order_total_sum * 0.05, 100)`
+    - `rate_avg < 4.5` → `GREATEST(order_total_sum * 0.07, 200)`
+    - `rate_avg < 4.9` → `GREATEST(order_total_sum * 0.08, 500)`
+    - иначе → `GREATEST(order_total_sum * 0.10, 700)`
+  - `courier_reward_sum = courier_order_sum + courier_tips_sum * 0.95`
+- **Идемпотентность** — повторный запуск DAG'ов не создаёт дублей и не искажает суммы.
+
+### 1.2 Технические требования
+
+- **Многослойная архитектура:** STG → DDS → CDM.
+- **Оркестратор:** Apache Airflow.
+- **Регулярность обновления:** STG — каждые 15 минут, DDS — каждые 30 минут, CDM — 2 раза в час (после DDS).
+- **Отказоустойчивость:** ретраи на внешние API, идемпотентные upsert-ы, независимые чекпоинты по слоям.
+- **Разделение ответственности слоёв:** STG не зависит от DDS; DDS не зависит от CDM.
+
+### 1.3 Источники данных
+
+| Источник | Тип | Технология доступа | Сущности |
+|---|---|---|---|
+| `ordersystem` | MongoDB | `pymongo` + TLS-сертификат | рестораны, пользователи, заказы |
+| `bonussystem` | PostgreSQL | `psycopg` | ранги, пользователи, бонусные события |
+| `deliveriessystem` | REST API | `requests` (+ Retry) | курьеры, рестораны, доставки |
+
+---
+
+## 2. Архитектура
+
+### 2.1 Слои DWH
+
+```
+┌─────────────────────────────────────────────────────────────────────────┐
+│                          ИСТОЧНИКИ                                      │
+│  MongoDB (ordersystem)   PostgreSQL (bonussystem)   REST API (delivery) │
+└────────────┬──────────────────────┬────────────────────────┬────────────┘
+             │                      │                        │
+             ▼                      ▼                        ▼
+┌───────────────────────────────────────────────────────────────────────┐
+│  STG (PostgreSQL, схема stg)                                          │
+│  ─────────────────────────────────────────────────────────────        │
+│  ordersystem_restaurants, ordersystem_users, ordersystem_orders       │
+│  bonussystem_ranks, bonussystem_users, bonussystem_events             │
+│  deliveriessystem_couriers, deliveriessystem_restaurants,             │
+│  deliveriessystem_deliveries                                          │
+│                                                                       │
+│  Структура: id, object_id (business key), object_value (JSON),        │
+│  update_ts, [доп. поля для составных ключей]                          │
+└──────────────────────────────────┬────────────────────────────────────┘
+                                   │
+                                   ▼
+┌───────────────────────────────────────────────────────────────────────┐
+│  DDS (PostgreSQL, схема dds)                                          │
+│  ─────────────────────────────────────────────────────────────        │
+│  Измерения:  dm_users, dm_restaurants, dm_products, dm_couriers,      │
+│              dm_timestamps                                            │
+│  Факты:      dm_orders, fct_product_sales, fct_deliveries             │
+└──────────────────────────────────┬────────────────────────────────────┘
+                                   │
+                                   ▼
+┌───────────────────────────────────────────────────────────────────────┐
+│  CDM (PostgreSQL, схема cdm)                                          │
+│  ─────────────────────────────────────────────────────────────        │
+│  dm_settlement_report   — расчёты с ресторанами (существующая)        │
+│  dm_courier_ledger      — расчёты с курьерами (ЦЕЛЕВАЯ)               │
+└───────────────────────────────────────────────────────────────────────┘
+```
+
+### 2.2 DAG'и Airflow
+
+| DAG | Расписание | Слой | Назначение |
+|---|---|---|---|
+| `stg_bonus_system_ranks_dag` | `0/15 * * * *` | STG | загрузка рангов, пользователей и бонусных событий из PostgreSQL |
+| `stg_order_system_restaurants` | `0/15 * * * *` | STG | загрузка ресторанов, пользователей и заказов из MongoDB |
+| `stg_deliveries_system` | `0/15 * * * *` | STG | загрузка курьеров, ресторанов и доставок из REST API |
+| `dds_dm_dag` | `0/30 * * * *` | DDS | STG → DDS (измерения и факты) |
+| `cdm_dm_dag` | `5,35 * * * *` | CDM | DDS → CDM (витрины) |
+
+### 2.3 Порядок и зависимости
+
+```
+stg_* DAG'и (все три)  ──►  dds_dm_dag  ──►  cdm_dm_dag
+```
+
+**Межслойные зависимости внутри `dds_dm_dag`:**
+
+```
+[users, couriers, restaurants, timestamps]  ──►  products  ──►  orders
+                                                                    │
+                                                ┌───────────────────┴────────────────────┐
+                                                ▼                                        ▼
+                                        fct_product_sales                       fct_deliveries
+```
+
+**Зависимости внутри `stg_deliveries_system`:**
+
+```
+load_restaurants  ──►  load_deliveries   (список restaurant_id для запросов)
+load_couriers     ──►  load_deliveries
+```
+
+Между разными STG-DAG'ами явных зависимостей нет — они независимы.
+
+---
+
+## 3. Выполненная работа
+
+### 3.1 Загрузка источника `ordersystem` (MongoDB) → STG
+
+**Источник:** MongoDB-база `ordersystem` с коллекциями `restaurants`, `users`, `orders`.
+**DAG:** `dags/stg/order_system_restaurants_dag/order_system_restaurants_dag.py`.
+
+**Состав тасок:**
+
+- `load_restaurants` — полная перезагрузка справочника ресторанов (upsert по `_id`);
+- `load_users` — полная перезагрузка пользователей;
+- `load_orders` — инкрементальная загрузка заказов по `update_ts` + `_id`, только `final_status IN ('CLOSED','CANCELLED')`.
+
+**Исходники:** `dags/stg/order_system_restaurants_dag/`.
+
+### 3.2 Загрузка источника `bonussystem` (PostgreSQL) → STG
+
+**Источник:** PostgreSQL-база подсистемы бонусов.
+**DAG:** `dags/stg/bonus_system_ranks_dag/bonus_system_ranks_dag.py`.
+
+**Состав тасок:**
+
+- `ranks_load` — справочник рангов;
+- `users_load` — пользователи бонусной системы;
+- `events_load` — бонусные события (инкрементально по `id`).
+
+**Исходники:** `dags/stg/bonus_system_ranks_dag/`.
+
+### 3.3 Загрузка источника `deliveriessystem` (REST API) → STG
+
+**Источник:** REST API `https://d5d04q7d963eapoepsqr.apigw.yandexcloud.net`.
+**Авторизация:** заголовки `X-Nickname`, `X-Cohort`, `X-API-KEY` — читаются из Airflow Variables `DELIVERIES_SYSTEM_API_*`.
+**DAG:** `dags/stg/deliveries_system_dag/deliveries_system_dag.py`.
+
+**Состав тасок:**
+
+- `load_couriers` — `GET /couriers`, полная перезагрузка + upsert по `_id`;
+- `load_restaurants` — `GET /restaurants`, полная перезагрузка + upsert по `_id`. Используется, чтобы получить список `restaurant_id` для запросов `/deliveries`;
+- `load_deliveries` — для каждого ресторана из `stg.deliveriessystem_restaurants`:
+
+  ```
+  GET /deliveries?restaurant_id={X}&from={last_loaded}&to={now}
+      &sort_field=_id&sort_direction=asc&limit=50&offset=K
+  ```
+
+  Инкремент по `delivery_ts` через `from`/`to`. Чекпоинт — `last_loaded_ts` в `stg.etl_settings`. Окно общее для всех ресторанов, сдвигается один раз после прохода по всем ресторанам.
+
+**Реализация API-клиента:** `dags/lib/api_getter.py` — класс `api_request`, инкапсулирует `requests.Session` с `Retry` (backoff на 429/500/502/503/504), таймаутом 30 секунд и логированием.
+
+**Схема STG-таблиц:**
+
+```sql
+stg.deliveriessystem_couriers       (id PK, object_id UNIQUE, object_value JSON, update_ts)
+stg.deliveriessystem_restaurants    (id PK, object_id UNIQUE, object_value JSON, update_ts)
+stg.deliveriessystem_deliveries     (id PK, object_id, restaurant_id, object_value JSON, update_ts,
+                                     UNIQUE (restaurant_id, object_id))
+```
+
+**Исходники:** `dags/stg/deliveries_system_dag/`, `dags/lib/api_getter.py`.
+
+### 3.4 Преобразование STG → DDS
+
+**DAG:** `dags/dds/dds_load_dag/dds_load_dag.py`.
+
+**Состав тасок и их бизнес-логика:**
+
+| Таска | Целевая таблица | Логика |
+|---|---|---|
+| `users_load` | `dds.dm_users` | резолв пользователей по бизнес-ключу, upsert по `user_id` |
+| `couriers_load` | `dds.dm_couriers` | резолв курьеров по бизнес-ключу, upsert по `courier_id` |
+| `restaurants_load` | `dds.dm_restaurants` | резолв ресторанов, версионирование (`active_from`/`active_to`) |
+| `timestamps_load` | `dds.dm_timestamps` | 3 источника: закрытие заказа (`orders.statuses`), `order_ts` из доставок, `delivery_ts` из доставок. Дедупликация по `ts` |
+| `products_load` | `dds.dm_products` | резолв продуктов |
+| `orders_load` | `dds.dm_orders` | инкремент по `(update_ts, id)`, upsert по `order_key` |
+| `fct_product_sales_load` | `dds.fct_product_sales` | позиции заказов из MongoDB (order_system + bonus_system) |
+| `fct_deliveries_load` | `dds.fct_deliveries` | резолв FK (`order_id` по паре `(order_key, restaurant_key)`; `courier_id`; `order_ts_id`/`delivery_ts_id` — оба timestamp). Инкремент по `(update_ts, id)`. `ON CONFLICT (delivery_id) DO UPDATE` |
+
+**Особенности:**
+
+- Каждый DAG-таск поддерживает **собственный чекпоинт** в `dds.etl_settings` (`workflow_key`).
+- Формат чекпоинта — keyset `(update_ts, id)` (или `(update_ts, object_id)` для STG с varchar-ключами), что защищает от «плавающих» данных при upsert-ах.
+- Все операции идемпотентны: повторный запуск не дублирует данные.
+
+**Используемые библиотеки:** `psycopg` (v3, с `class_row` для типизированного маппинга), `pydantic`, `logging`.
+
+**Исходники:** `dags/dds/dds_load_dag/`.
+
+### 3.5 Расчёт витрины `cdm.dm_courier_ledger`
+
+**DAG:** `dags/cdm/cdm_load_dag/cdm_load_dag.py`, таска `courier_ledger_load`.
+**Модуль:** `dags/cdm/cdm_load_dag/courier_ledger_loader.py`.
+
+**Логика (инкрементальная, батчами):**
+
+1. Берём батч новых `fct_deliveries.id` (`id > last_loaded ORDER BY id LIMIT 500`).
+2. Определяем «затронутые» пары `(courier_id, settlement_year, settlement_month)` — по `order_ts_id` (дата заказа).
+3. Пересчитываем агрегаты **для всех доставок** из затронутых месяцев (не только из батча — иначе суммы неполные).
+4. Upsert в `cdm.dm_courier_ledger` через `ON CONFLICT (courier_id, settlement_year, settlement_month)`.
+
+**Правила расчёта зашиты в SQL:**
+
+- период — по `order_ts_id`;
+- `rate_avg` — `avg(rate) FILTER (WHERE rate IS NOT NULL)`; месяцы без единой оценки **не создают строку** (`HAVING count(rate) > 0`);
+- `orders_total_sum` — `SUM(fct_product_sales.total_sum)` по `order_id`;
+- `courier_order_sum` — по бакетам рейтинга на каждый заказ;
+- `courier_reward_sum = courier_order_sum + courier_tips_sum * 0.95`.
+
+**Исходники:** `dags/cdm/cdm_load_dag/courier_ledger_loader.py`.
+
+### 3.6 Модель данных DDS (ER-диаграмма)
+
+```
+                 dm_users (id, user_id, name)
+                          ▲
+                          │
+dm_restaurants ◄── dm_orders ──► dm_timestamps
+(id, restaurant_id,   (id, order_key,   (id, ts, year,
+ name, active_from,    order_status,     month, day,
+ active_to)            timestamp_id,     date, time)
+                       user_id,
+                       restaurant_id)
+                          ▲
+                          │
+       ┌──────────────────┴──────────────────┐
+       │                                     │
+fct_product_sales                    fct_deliveries
+(id, product_id, order_id,           (id, delivery_id,
+ count, price, total_sum,             order_ts_id, delivery_ts_id,
+ bonus_payment, bonus_grant)          order_id, restaurant_id,
+                                      courier_id, address,
+                                      rate, tip_sum)
+                                            ▲
+                                            │
+                                     dm_couriers (id, courier_id, courier_name)
+```
+
+### 3.7 Целевая витрина `cdm.dm_courier_ledger`
+
+```sql
+CREATE TABLE cdm.dm_courier_ledger (
+    id                    int4 PK IDENTITY,
+    courier_id            varchar NOT NULL,
+    courier_name          varchar NOT NULL,
+    settlement_year       smallint NOT NULL,
+    settlement_month      smallint NOT NULL,
+    orders_count          int NOT NULL,
+    orders_total_sum      numeric(14,2) NOT NULL,
+    rate_avg              numeric(3,2) NOT NULL,
+    order_processing_fee  numeric(14,2) NOT NULL,
+    courier_order_sum     numeric(14,2) NOT NULL,
+    courier_tips_sum      numeric(14,2) NOT NULL,
+    courier_reward_sum    numeric(14,2) NOT NULL,
+    UNIQUE (courier_id, settlement_year, settlement_month)
+);
+```
+
+**Гранулярность:** один курьер × один месяц.
+
+---
+
+## 6. Структура проекта
+
+```
+dags/
+├── lib/
+│   ├── api_getter.py              # HTTP-клиент для REST API (новый)
+│   ├── pg_connect.py              # обёртка над psycopg
+│   ├── mongo_connect.py           # обёртка над pymongo
+│   ├── connection_builder.py      # фабрика подключений
+│   └── dict_util.py               # json2str и пр.
+│
+├── stg/
+│   ├── init_schema_dag/
+│   │   ├── init_schema_dag.py
+│   │   └── ddl/                   # ddl-скрипты для создания схемы и таблиц cdm
+│   ├── order_system_restaurants_dag/
+│   │   ├── order_system_restaurants_dag.py
+│   │   ├── restaurants_loader.py
+│   │   ├── users_loader.py
+│   │   └── orders_loader.py
+│   ├── bonus_system_ranks_dag/
+│   │   ├── bonus_system_ranks_dag.py
+│   │   ├── ranks_loader.py
+│   │   ├── users_loader.py
+│   │   └── events_loader.py
+│   └── deliveries_system_dag/            # новый dag с загрузкой данных из api
+│       ├── deliveries_system_dag.py
+│       ├── couriers_loader.py
+│       ├── restaurants_loader.py
+│       └── deliveries_loader.py
+│
+├── dds/
+│   ├── init_schema_dag/
+│   │   ├── init_schema_dag.py
+│   │   └── ddl/                   # ddl-скрипты для создания схемы и таблиц cdm
+│   └── dds_load_dag/
+│       ├── dds_load_dag.py
+│       ├── users_loader.py
+│       ├── couriers_loader.py            # ← новыый загрузчик
+│       ├── restaurants_loader.py
+│       ├── products_loader.py
+│       ├── timestamps_loader.py          # ← измененный загрузчик
+│       ├── orders_loader.py
+│       ├── product_sales_loader.py
+│       └── deliveries_loader.py          # ← новыый загрузчик
+│
+└── cdm/
+    ├── init_schema_dag/
+    │   ├── init_schema_dag.py
+    │   └── ddl/                   # ddl-скрипты для создания схемы и таблиц cdm
+    └── cdm_load_dag/
+        ├── cdm_load_dag.py
+        ├── settlement_report_loader.py
+        └── courier_ledger_loader.py      # ← целевая витрина
+```
+
+---
+
+## 7. Запуск проекта
+
+1. Установите Docker Desktop и убедитесь, что Docker запущен.
+2. Скопируйте репозиторий на компьютер:
+   ```bash
+   git clone https://github.com/kaelwyr/de-project-sprint-5.git
+   ```
+3. Перейдите в папку проекта:
+   ```bash
+   cd de-project-sprint-5
+   ```
+4. Запустите локально команду:
 
 ```
 docker run \
@@ -35,3 +367,41 @@ cr.yandex/crp1r8pht0n0gl25aug1/de-pg-cr-af:latest
 	- `localhost:3000/airflow`
 - БД
 	- `jovyan:jovyan@localhost:15432/de`
+
+5. Откройте интерфейсы проекта:
+   - Airflow: `http://localhost:3000/airflow`
+   - База данных: `localhost:15432`, база `de`, пользователь и пароль `jovyan`
+
+
+### 7.1 Подготовка окружения
+
+1. Запусть DAGs stg_init_schema_dag, dds_init_schema_dag, cdm_init_schema_dag
+2. Создать Airflow Variables:
+
+   ```
+   PG_WAREHOUSE_CONNECTION           — подключение к DWH (PostgreSQL)
+   PG_ORIGIN_BONUS_SYSTEM_CONNECTION — подключение к бонусной системе
+   MONGO_DB_CERTIFICATE_PATH
+   MONGO_DB_USER
+   MONGO_DB_PASSWORD
+   MONGO_DB_REPLICA_SET
+   MONGO_DB_DATABASE_NAME
+   MONGO_DB_HOST
+   DELIVERIES_SYSTEM_API_URL
+   DELIVERIES_SYSTEM_API_NICKNAME
+   DELIVERIES_SYSTEM_API_COHORT
+   DELIVERIES_SYSTEM_API_KEY
+   ```
+  _Данные из заданий на Yandex Practicum._
+
+3. Включить DAG'и в Airflow UI.
+
+    Порядок «холодного старта»:
+
+    1. Все три `stg_*_dag` — наполняют STG.
+    2. `dds_dm_dag` — заполняет DDS.
+    3. `cdm_dm_dag` — считает витрины.
+
+    Со второго цикла всё идёт по расписанию (STG каждые 15 минут, DDS — 30, CDM — 5/35).
+
+---
