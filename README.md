@@ -293,10 +293,13 @@ dags/
 │   ├── connection_builder.py      # фабрика подключений
 │   └── dict_util.py               # json2str и пр.
 │
+├── db_migrator/                   # миграции (создание схем и таблиц)
+│   └── init_schema_dag/
+│       ├── init_schema_dag.py
+│       ├── schema_init.py
+│       └── ddl/
+│
 ├── stg/
-│   ├── init_schema_dag/
-│   │   ├── init_schema_dag.py
-│   │   └── ddl/                   # ddl-скрипты для создания схемы и таблиц cdm
 │   ├── order_system_restaurants_dag/
 │   │   ├── order_system_restaurants_dag.py
 │   │   ├── restaurants_loader.py
@@ -314,9 +317,6 @@ dags/
 │       └── deliveries_loader.py
 │
 ├── dds/
-│   ├── init_schema_dag/
-│   │   ├── init_schema_dag.py
-│   │   └── ddl/                   # ddl-скрипты для создания схемы и таблиц cdm
 │   └── dds_load_dag/
 │       ├── dds_load_dag.py
 │       ├── users_loader.py
@@ -329,9 +329,6 @@ dags/
 │       └── deliveries_loader.py          # ← новыый загрузчик
 │
 └── cdm/
-    ├── init_schema_dag/
-    │   ├── init_schema_dag.py
-    │   └── ddl/                   # ddl-скрипты для создания схемы и таблиц cdm
     └── cdm_load_dag/
         ├── cdm_load_dag.py
         ├── settlement_report_loader.py
@@ -375,7 +372,7 @@ cr.yandex/crp1r8pht0n0gl25aug1/de-pg-cr-af:latest
 
 ### 7.1 Подготовка окружения
 
-1. Запусть DAGs stg_init_schema_dag, dds_init_schema_dag, cdm_init_schema_dag
+1. Запусть DAG `db_migrator_init_schema`
 2. Создать Airflow Variables:
 
    ```
