@@ -172,11 +172,11 @@ class OrdersLoader:
                 wf_setting.workflow_settings[self.LAST_LOADED_TS_KEY]
             )
             last_id = int(wf_setting.workflow_settings[self.LAST_LOADED_ID_KEY])
-            self.log.info("starting from update_ts=%s, id=%s", last_ts, last_id)
+            self.log.info(f"starting from update_ts={last_ts}, id={last_id}")
 
             while True:
                 load_queue = stg.list_orders(last_ts, last_id, self.BATCH_LIMIT)
-                self.log.info("Found %d orders to load.", len(load_queue))
+                self.log.info(f"Found {len(load_queue)} orders to load.")
                 if not load_queue:
                     self.log.info("Quitting.")
                     break
@@ -196,4 +196,4 @@ class OrdersLoader:
                 )
                 dest_conn.commit()
 
-            self.log.info("Load finished on update_ts=%s, id=%s", last_ts, last_id)
+            self.log.info(f"Load finished on update_ts={last_ts}, id={last_id}")

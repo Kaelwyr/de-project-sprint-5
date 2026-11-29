@@ -247,8 +247,7 @@ class CourierLedgerLoader:
 
                 inserted, updated = repo.upsert_affected_reports(last_loaded, batch_max)
                 self.log.info(
-                    "Batch (%s, %s]: inserted=%d, updated=%d.",
-                    last_loaded, batch_max, inserted, updated,
+                    f"Batch ({last_loaded}, {batch_max}]: inserted={inserted}, updated={updated}."
                 )
 
                 last_loaded = batch_max
