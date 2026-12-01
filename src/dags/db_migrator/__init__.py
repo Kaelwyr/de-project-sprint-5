@@ -1,0 +1,1 @@
+from db_migrator.init_schema_dag.schema_init import SchemaDdl

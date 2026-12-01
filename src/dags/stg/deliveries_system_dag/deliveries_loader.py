@@ -2,11 +2,8 @@ from datetime import datetime
 from logging import Logger
 from typing import List
 
-from stg import EtlSetting, StgEtlSettingsRepository
 from stg.deliveries_system_dag.pg_saver import PgSaver
-
-from lib.api_getter import api_request
-from lib import PgConnect
+from lib import PgConnect, EtlSettingsRepository, EtlSetting, api_request
 from lib.dict_util import json2str
 
 
@@ -53,6 +50,8 @@ class DeliveriesLoader:
 
     WF_KEY = "deliveriessystem_deliveries_origin_to_stg_workflow"
     LAST_LOADED_TS_KEY = "last_loaded_ts"
+    
+    SCHEMA = 'stg'
 
     def __init__(
         self,
@@ -64,7 +63,7 @@ class DeliveriesLoader:
         self.collection_loader = collection_loader
         self.pg_saver = pg_saver
         self.pg_dest = pg_dest
-        self.settings_repository = StgEtlSettingsRepository()
+        self.settings_repository = EtlSettingsRepository()
         self.log = logger
 
     def _list_restaurant_ids(self, conn) -> List[str]:
@@ -83,7 +82,7 @@ class DeliveriesLoader:
 
     def run_copy(self) -> int:
         with self.pg_dest.connection() as conn:
-            wf_setting = self.settings_repository.get_setting(conn, self.WF_KEY)
+            wf_setting = self.settings_repository.get_setting(conn, self.WF_KEY, self.SCHEMA)
             if not wf_setting:
                 wf_setting = EtlSetting(
                     id=0,
@@ -106,10 +105,7 @@ class DeliveriesLoader:
                 )
                 return 0
 
-            self.log.info(
-                "starting load for %d restaurants. window: [%s, %s)",
-                len(restaurant_ids), last_loaded_ts, to_ts,
-            )
+            self.log.info(f"starting load for {len(restaurant_ids)} restaurants. window: [{last_loaded_ts}, {to_ts})")
 
             total_saved = 0
             for restaurant_id in restaurant_ids:
@@ -117,9 +113,7 @@ class DeliveriesLoader:
                     last_loaded_ts, to_ts, restaurant_id
                 )
                 if not load_queue:
-                    self.log.info(
-                        "restaurant %s: no deliveries in window", restaurant_id
-                    )
+                    self.log.info(f"restaurant {restaurant_id}: no deliveries in window")
                     continue
 
                 self.log.info(
@@ -127,13 +121,7 @@ class DeliveriesLoader:
                     restaurant_id, len(load_queue),
                 )
                 for d in load_queue:
-                    self.pg_saver.save_deliveries(
-                        conn,
-                        str(d["delivery_id"]),
-                        restaurant_id,
-                        datetime.now(),
-                        d,
-                    )
+                    self.pg_saver.save_deliveries(conn, str(d["delivery_id"]), restaurant_id, datetime.now(), d)
                     total_saved += 1
                     if total_saved % self._LOG_THRESHOLD == 0:
                         self.log.info(
@@ -145,11 +133,6 @@ class DeliveriesLoader:
             # Чекпоинт — ОДИН раз после прохода по всем ресторанам.
             wf_setting.workflow_settings[self.LAST_LOADED_TS_KEY] = to_ts.isoformat()
             wf_setting_json = json2str(wf_setting.workflow_settings)
-            self.settings_repository.save_setting(
-                conn, wf_setting.workflow_key, wf_setting_json
-            )
-            self.log.info(
-                "Finishing. Total saved: %d. Last checkpoint: %s",
-                total_saved, wf_setting_json,
-            )
+            self.settings_repository.save_setting(conn, wf_setting.workflow_key, wf_setting_json, self.SCHEMA)
+            self.log.info(f"Finishing. Total saved: {total_saved}. Last checkpoint: {wf_setting_json}")
             return total_saved

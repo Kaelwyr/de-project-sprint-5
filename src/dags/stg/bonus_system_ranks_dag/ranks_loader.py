@@ -1,8 +1,7 @@
 from logging import Logger
 from typing import List
 
-from stg import EtlSetting, StgEtlSettingsRepository
-from lib import PgConnect
+from lib import PgConnect, EtlSettingsRepository, EtlSetting
 from lib.dict_util import json2str
 from psycopg import Connection
 from psycopg.rows import class_row
@@ -64,13 +63,14 @@ class RankDestRepository:
 class RankLoader:
     WF_KEY = "ranks_origin_to_stg_workflow"
     LAST_LOADED_ID_KEY = "last_loaded_id"
-    BATCH_LIMIT = 1  # Рангов мало, но мы хотим продемонстрировать инкрементальную загрузку рангов.
+    BATCH_LIMIT = 3
+    SCHEMA = 'stg'
 
     def __init__(self, pg_origin: PgConnect, pg_dest: PgConnect, log: Logger) -> None:
         self.pg_dest = pg_dest
         self.origin = RanksOriginRepository(pg_origin)
         self.stg = RankDestRepository()
-        self.settings_repository = StgEtlSettingsRepository()
+        self.settings_repository = EtlSettingsRepository()
         self.log = log
 
     def load_ranks(self):
@@ -78,7 +78,7 @@ class RankLoader:
 
             # Прочитываем состояние загрузки
             # Если настройки еще нет, заводим ее.
-            wf_setting = self.settings_repository.get_setting(conn, self.WF_KEY)
+            wf_setting = self.settings_repository.get_setting(conn, self.WF_KEY, self.SCHEMA)
             if not wf_setting:
                 wf_setting = EtlSetting(id=0, workflow_key=self.WF_KEY, workflow_settings={self.LAST_LOADED_ID_KEY: -1})
 
@@ -97,6 +97,6 @@ class RankLoader:
             # Сохраняем прогресс.
             wf_setting.workflow_settings[self.LAST_LOADED_ID_KEY] = max([t.id for t in load_queue])
             wf_setting_json = json2str(wf_setting.workflow_settings)  # Преобразуем к строке, чтобы положить в БД.
-            self.settings_repository.save_setting(conn, wf_setting.workflow_key, wf_setting_json)
+            self.settings_repository.save_setting(conn, wf_setting.workflow_key, wf_setting_json, self.SCHEMA)
 
             self.log.info(f"Load finished on {wf_setting.workflow_settings[self.LAST_LOADED_ID_KEY]}")

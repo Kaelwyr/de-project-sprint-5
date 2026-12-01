@@ -1,10 +1,9 @@
 from datetime import datetime
 from logging import Logger
 
-from stg import EtlSetting, StgEtlSettingsRepository
+from lib import EtlSetting, EtlSettingsRepository, PgConnect
 from stg.order_system_restaurants_dag.pg_saver import PgSaver
 from stg.order_system_restaurants_dag.restaurant_reader import RestaurantReader
-from lib import PgConnect
 from lib.dict_util import json2str
 
 
@@ -14,12 +13,14 @@ class RestaurantLoader:
 
     WF_KEY = "ordersystem_restaurants_origin_to_stg_workflow"
     LAST_LOADED_TS_KEY = "last_loaded_ts"
+    
+    SCHEMA = 'stg'
 
     def __init__(self, collection_loader: RestaurantReader, pg_dest: PgConnect, pg_saver: PgSaver, logger: Logger) -> None:
         self.collection_loader = collection_loader
         self.pg_saver = pg_saver
         self.pg_dest = pg_dest
-        self.settings_repository = StgEtlSettingsRepository()
+        self.settings_repository = EtlSettingsRepository()
         self.log = logger
 
     def run_copy(self) -> int:
@@ -27,7 +28,7 @@ class RestaurantLoader:
 
             # Прочитываем состояние загрузки
             # Если настройки еще нет, заводим ее.
-            wf_setting = self.settings_repository.get_setting(conn, self.WF_KEY)
+            wf_setting = self.settings_repository.get_setting(conn, self.WF_KEY, self.SCHEMA)
             if not wf_setting:
                 wf_setting = EtlSetting(
                     id=0,
@@ -59,7 +60,7 @@ class RestaurantLoader:
 
             wf_setting.workflow_settings[self.LAST_LOADED_TS_KEY] = max([t["update_ts"] for t in load_queue])
             wf_setting_json = json2str(wf_setting.workflow_settings)
-            self.settings_repository.save_setting(conn, wf_setting.workflow_key, wf_setting_json)
+            self.settings_repository.save_setting(conn, wf_setting.workflow_key, wf_setting_json, self.SCHEMA)
 
             self.log.info(f"Finishing work. Last checkpoint: {wf_setting_json}")
 

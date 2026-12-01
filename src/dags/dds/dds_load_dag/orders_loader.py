@@ -1,8 +1,7 @@
 from datetime import datetime
 import json
 from logging import Logger
-from dds.dds_settings_repository import DdsEtlSettingsRepository, EtlSetting
-from lib import PgConnect
+from lib import PgConnect, EtlSettingsRepository, EtlSetting
 from psycopg import Connection
 from psycopg.rows import class_row
 from lib.dict_util import json2str
@@ -144,12 +143,14 @@ class OrdersLoader:
     LAST_LOADED_TS_KEY = "last_loaded_update_ts"
     
     BATCH_LIMIT = 50
+    
+    SCHEMA = 'dds'
 
     def __init__(self, pg_stg: PgConnect, pg_dest: PgConnect, log: Logger) -> None:
         self.pg_stg = pg_stg
         self.pg_dest = pg_dest
         self.dds = OrdersDestRepository()
-        self.settings_repository = DdsEtlSettingsRepository()
+        self.settings_repository = EtlSettingsRepository()
         self.log = log
         
     def load_orders(self) -> None:
@@ -157,7 +158,7 @@ class OrdersLoader:
             stg_conn.autocommit = True
             stg = OrdersStgRepository(stg_conn)
 
-            wf_setting = self.settings_repository.get_setting(dest_conn, self.WF_KEY)
+            wf_setting = self.settings_repository.get_setting(dest_conn, self.WF_KEY, self.SCHEMA)
             if not wf_setting:
                 wf_setting = EtlSetting(
                     id=0,
@@ -190,9 +191,7 @@ class OrdersLoader:
                 wf_setting.workflow_settings[self.LAST_LOADED_TS_KEY] = last_ts.isoformat()
                 wf_setting.workflow_settings[self.LAST_LOADED_ID_KEY] = last_id
                 self.settings_repository.save_setting(
-                    dest_conn,
-                    wf_setting.workflow_key,
-                    json2str(wf_setting.workflow_settings),
+                    dest_conn, wf_setting.workflow_key, json2str(wf_setting.workflow_settings), self.SCHEMA
                 )
                 dest_conn.commit()
 

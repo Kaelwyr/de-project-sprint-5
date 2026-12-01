@@ -291,6 +291,8 @@ dags/
 │   ├── pg_connect.py              # обёртка над psycopg
 │   ├── mongo_connect.py           # обёртка над pymongo
 │   ├── connection_builder.py      # фабрика подключений
+│   ├── settings_repository.py     # настройки для srv_wf_settings
+│   ├── utils.py                   # содержит вспомогательные функции (чтение sql файлов)
 │   └── dict_util.py               # json2str и пр.
 │
 ├── db_migrator/                   # миграции (создание схем и таблиц)
@@ -348,15 +350,14 @@ dags/
    ```bash
    cd de-project-sprint-5
    ```
-4. Запустите локально команду:
+4. Создайте `.env` файл и укажите:
+    ```
+    AIRFLOW_DAGS_DIR='.\src\dags'
+    ```
+5. Запустите локально команду:
 
-```
-docker run \
--d \
--p 3000:3000 \
--p 3002:3002 \
--p 15432:5432 \
-cr.yandex/crp1r8pht0n0gl25aug1/de-pg-cr-af:latest
+```bash
+docker run -d -p 3000:3000 -p 3002:3002 -p 15432:5432 cr.yandex/crp1r8pht0n0gl25aug1/de-pg-cr-af:latest
 ```
 
 После того как запустится контейнер, вам будут доступны:
@@ -377,19 +378,19 @@ cr.yandex/crp1r8pht0n0gl25aug1/de-pg-cr-af:latest
 
    ```
    PG_WAREHOUSE_CONNECTION           — подключение к DWH (PostgreSQL)
-   PG_ORIGIN_BONUS_SYSTEM_CONNECTION — подключение к бонусной системе
-   MONGO_DB_CERTIFICATE_PATH
+   PG_ORIGIN_BONUS_SYSTEM_CONNECTION — подключение к bonus_system
+   MONGO_DB_CERTIFICATE_PATH         — подключение к order_system
    MONGO_DB_USER
    MONGO_DB_PASSWORD
    MONGO_DB_REPLICA_SET
    MONGO_DB_DATABASE_NAME
    MONGO_DB_HOST
-   DELIVERIES_SYSTEM_API_URL
+   DELIVERIES_SYSTEM_API_URL         — подключение к delivery_system
    DELIVERIES_SYSTEM_API_NICKNAME
    DELIVERIES_SYSTEM_API_COHORT
    DELIVERIES_SYSTEM_API_KEY
    ```
-  _Данные из заданий на Yandex Practicum._
+  _Данные для переменных брать из 5 спринта на Yandex Practicum._
 
 3. Включить DAG'и в Airflow UI.
 

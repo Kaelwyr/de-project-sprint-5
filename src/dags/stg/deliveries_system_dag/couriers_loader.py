@@ -1,11 +1,8 @@
 from datetime import datetime
 from logging import Logger
 
-from stg import EtlSetting, StgEtlSettingsRepository
 from stg.deliveries_system_dag.pg_saver import PgSaver
-
-from lib.api_getter import api_request
-from lib import PgConnect
+from lib import PgConnect, EtlSettingsRepository, EtlSetting, api_request
 from lib.dict_util import json2str
 
 
@@ -41,6 +38,8 @@ class CouriersLoader:
 
     WF_KEY = "deliveriessystem_couriers_origin_to_stg_workflow"
     LAST_LOADED_TS_KEY = "last_loaded_ts"
+    
+    SCHEMA = 'stg'
 
     def __init__(
         self,
@@ -52,12 +51,12 @@ class CouriersLoader:
         self.collection_loader = collection_loader
         self.pg_saver = pg_saver
         self.pg_dest = pg_dest
-        self.settings_repository = StgEtlSettingsRepository()
+        self.settings_repository = EtlSettingsRepository()
         self.log = logger
 
     def run_copy(self) -> int:
         with self.pg_dest.connection() as conn:
-            wf_setting = self.settings_repository.get_setting(conn, self.WF_KEY)
+            wf_setting = self.settings_repository.get_setting(conn, self.WF_KEY, self.SCHEMA)
             if not wf_setting:
                 wf_setting = EtlSetting(
                     id=0,
@@ -88,7 +87,7 @@ class CouriersLoader:
 
             wf_setting.workflow_settings[self.LAST_LOADED_TS_KEY] = datetime.now().isoformat()
             wf_setting_json = json2str(wf_setting.workflow_settings)
-            self.settings_repository.save_setting(conn, wf_setting.workflow_key, wf_setting_json)
+            self.settings_repository.save_setting(conn, wf_setting.workflow_key, wf_setting_json, self.SCHEMA)
 
             self.log.info("Finishing. Last checkpoint: %s", wf_setting_json)
             return len(load_queue)

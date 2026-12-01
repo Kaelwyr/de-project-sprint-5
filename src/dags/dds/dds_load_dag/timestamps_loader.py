@@ -1,9 +1,7 @@
-import json
 from logging import Logger
-from datetime import datetime, date, time
+from datetime import datetime
 
-from dds.dds_settings_repository import DdsEtlSettingsRepository, EtlSetting
-from lib import PgConnect
+from lib import PgConnect, EtlSettingsRepository, EtlSetting
 from psycopg import Connection
 from psycopg.rows import class_row
 from lib.dict_util import json2str
@@ -123,12 +121,13 @@ class TimestampsLoader:
     
     BATCH_LIMIT_ORDERS = 100
     BATCH_LIMIT_DELIVERIES = 100
+    SCHEMA = 'dds'
 
     def __init__(self, pg_stg: PgConnect, pg_dest: PgConnect, log: Logger) -> None:
         self.pg_stg = pg_stg
         self.pg_dest = pg_dest
         self.dds = TimestampsDestRepository()
-        self.settings_repository = DdsEtlSettingsRepository()
+        self.settings_repository = EtlSettingsRepository()
         self.log = log
         
     def load_timestamps(self):
@@ -140,7 +139,7 @@ class TimestampsLoader:
     
     
     def _load_order_timestamps(self, stg, dest_conn) -> None:
-        wf_setting = self.settings_repository.get_setting(dest_conn, self.ORDER_WF_KEY)
+        wf_setting = self.settings_repository.get_setting(dest_conn, self.ORDER_WF_KEY, self.SCHEMA)
         if not wf_setting:
             wf_setting = EtlSetting(
                 id=0,
@@ -176,9 +175,7 @@ class TimestampsLoader:
             wf_setting.workflow_settings[self.ORDER_LAST_LOADED_TS_KEY] = last_ts.isoformat()
             wf_setting.workflow_settings[self.ORDER_LAST_LOADED_ID_KEY] = last_id
             self.settings_repository.save_setting(
-                dest_conn,
-                wf_setting.workflow_key,
-                json2str(wf_setting.workflow_settings),
+                dest_conn, wf_setting.workflow_key, json2str(wf_setting.workflow_settings), self.SCHEMA
             )
             dest_conn.commit()
 
@@ -186,7 +183,7 @@ class TimestampsLoader:
     
     
     def _load_delivery_timestamps(self, stg, dest_conn) -> None:
-        wf_setting = self.settings_repository.get_setting(dest_conn, self.DELIVERY_WF_KEY)
+        wf_setting = self.settings_repository.get_setting(dest_conn, self.DELIVERY_WF_KEY, self.SCHEMA)
         if not wf_setting:
             wf_setting = EtlSetting(
                 id=0,
@@ -222,7 +219,7 @@ class TimestampsLoader:
             wf_setting.workflow_settings[self.DELIVERY_LAST_LOADED_TS_KEY] = last_ts.isoformat()
             wf_setting.workflow_settings[self.DELIVERY_LAST_LOADED_ID_KEY] = last_id
             self.settings_repository.save_setting(
-                dest_conn, wf_setting.workflow_key, json2str(wf_setting.workflow_settings),
+                dest_conn, wf_setting.workflow_key, json2str(wf_setting.workflow_settings), self.SCHEMA
             )
             dest_conn.commit()
 
