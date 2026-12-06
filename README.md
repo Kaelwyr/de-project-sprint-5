@@ -370,7 +370,7 @@ docker run -d -p 3000:3000 -p 3002:3002 -p 15432:5432 cr.yandex/crp1r8pht0n0gl25
 5. Откройте интерфейсы проекта:
    - Airflow: `http://localhost:3000/airflow`
    - База данных: `localhost:15432`, база `de`, пользователь и пароль `jovyan`
-
+   - Metabase: `http://localhost:3333`. Подключение БД: `jdbc:postgresql://host.docker.internal:15432/de`, пользователь и пароль `jovyan`.
 
 ### 7.1 Подготовка окружения
 
@@ -403,4 +403,72 @@ docker run -d -p 3000:3000 -p 3002:3002 -p 15432:5432 cr.yandex/crp1r8pht0n0gl25
 
     Со второго цикла всё идёт по расписанию (STG каждые 15 минут, DDS — 30, CDM — 5/35).
 
+
 ---
+
+## 9. Тестирование витрины `cdm.dm_courier_ledger`
+
+### 9.1 Подход
+
+Тест формулы витрины, изолированный от прода. Все тестовые объекты живут в отдельной схеме `public_test` — `dds.*`, `cdm.*` не затрагиваются, прод-пайплайн можно запускать параллельно.
+
+SQL витрины — точная копия прод-`courier_ledger_create_temp_tbl.sql`. Тест проверяет **реальную формулу**, а не переписанную.
+
+### 9.2 DAG `courier_ledger_test_dag`
+
+Ручной DAG (`schedule_interval=None`), четыре последовательные таски:
+
+| Таска | SQL-файл | Что делает |
+|---|---|---|
+| `init_test_schema` | `00_init_schema.sql` | Пересоздаёт `public_test.*` (`DROP ... CASCADE` + `CREATE`) |
+| `seed_test_data` | `01_seed_dds_test_data.sql` | 8 тестовых кейсов + в ожидаемый результат в `_expected` |
+| `fill_actual` | `02_couriers_ledger_actual.sql` | Прогон SQL витрины → `_actual` |
+| `courier_ledger_test` | `03_check_actual_vs_expected.sql` | `FULL OUTER JOIN` + `IS DISTINCT FROM`, `PASS/FAIL` в `testing_result` |
+
+При `FAIL` таска падает с `ValueError` — DAG краснеет в UI.
+
+### 9.3 Покрытие (8 кейсов)
+
+| Кейс (`test_courier_*`) | Что проверяет |
+|---|---|
+| `mixed_rates` | Микс ставок, `rate_avg = 4.00` → 7%, min 150 |
+| `top_rate` | `rate_avg = 5.00` → 10%, min 200; `SUM` из двух строк `fct_product_sales` |
+| `min_payout` | `rate_avg = 2.50` → 5%, min 100 |
+| `boundary_4_5` | Ровно `4.50` → третья ветка (8%, min 175) |
+| `boundary_4_9` | Ровно `4.90` → четвёртая ветка (10%, min 200) |
+| `overnight_order` | Заказ 31.05 23:50, доставка 01.06 → учёт в мае по `order_ts` |
+| `mixed_null_rates` | rates 3, 5, NULL → NULL исключён из avg, заказ оплачен |
+| `all_null_rates` | Все NULL → `rate_avg = NULL`, `courier_order_sum = 0` |
+
+Покрыты все 4 минимума ТЗ (100/150/175/200), границы бакетов 4.0/4.5/4.9, «ночной» заказ, NULL-рейтинги.
+
+### 9.4 Запуск
+
+1. DAG `db_migrator_init_schema` отработал.
+2. Airflow Variable `couriers_ledger_test_path` = `/src/dags/tests/courier_ledger_test/sql`.
+3. Trigger `courier_ledger_test_dag` в UI.
+4. Результат:
+   ```sql
+   SELECT test_date_time, test_name, test_result
+   FROM public_test.testing_result
+   WHERE test_name = 'courier_ledger_test'
+   ORDER BY id DESC LIMIT 1;
+   ```
+
+### 9.5 Ограничения
+- Тестируется только формула витрины; DDS-трансформации и идемпотентность прод-лоадера не проверяются.
+- 02_couriers_ledger_actual.sql — копия прод-SQL. При изменении формулы витрины в проде правку нужно синхронно внести и сюда.
+
+
+## 10. Результат
+
+- Построен многослойный DWH (STG → DDS → CDM) с независимыми чекпоинтами в `srv_wf_settings` и идемпотентными upsert-ами.
+- Целевая витрина `cdm.dm_courier_ledger` рассчитывает выплаты по правилам ТЗ, включая граничные случаи (NULL-рейтинги, ночные заказы, границы бакетов).
+- Витрина `cdm.dm_settlement_report` рассчитывает взаиморасчёты с ресторанами, которые высчитываются на основе данных из подсистемы обработки заказов и данных по оплатам бонусами.
+- Реализован тест витрины с тестовым набором из 8 кейсов, изолированный от прода в схеме `public_test`.
+
+### 10.1 Пример Дэшборда из витрины `cdm.dm_courier_ledger`
+
+
+### 10.2 Пример Дэшборда из витрины `cdm.dm_settlement_report`
+

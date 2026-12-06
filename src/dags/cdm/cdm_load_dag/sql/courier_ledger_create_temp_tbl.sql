@@ -59,19 +59,19 @@ agg AS (
         coalesce(sum(tip_sum), 0)::numeric(14,2)                 AS courier_tips_sum
     FROM monthly_deliveries_with_totals
     GROUP BY courier_id, settlement_year, settlement_month
-    HAVING count(rate) > 0
 ),
 per_order_payout AS (
     SELECT
         m.courier_id,
         m.settlement_year,
         m.settlement_month,
-        CASE
-            WHEN a.rate_avg < 4.0 THEN GREATEST(m.order_total_sum * 0.05, 100)
-            WHEN a.rate_avg < 4.5 THEN GREATEST(m.order_total_sum * 0.07, 200)
-            WHEN a.rate_avg < 4.9 THEN GREATEST(m.order_total_sum * 0.08, 500)
-            ELSE                       GREATEST(m.order_total_sum * 0.10, 700)
-        END::numeric(14,2) AS courier_order_payout
+    CASE
+        WHEN a.rate_avg IS NULL THEN NULL
+        WHEN a.rate_avg < 4.0 THEN GREATEST(m.order_total_sum * 0.05, 100)
+        WHEN a.rate_avg < 4.5 THEN GREATEST(m.order_total_sum * 0.07, 150)
+        WHEN a.rate_avg < 4.9 THEN GREATEST(m.order_total_sum * 0.08, 175)
+        ELSE                       GREATEST(m.order_total_sum * 0.10, 200)
+    END::numeric(14,2) AS courier_order_payout
     FROM monthly_deliveries_with_totals m
     JOIN agg a
         ON a.courier_id       = m.courier_id
@@ -83,7 +83,7 @@ payout_agg AS (
         courier_id,
         settlement_year,
         settlement_month,
-        sum(courier_order_payout)::numeric(14,2) AS courier_order_sum
+        coalesce(sum(courier_order_payout), 0)::numeric(14,2) AS courier_order_sum
     FROM per_order_payout
     GROUP BY courier_id, settlement_year, settlement_month
 )
@@ -95,10 +95,10 @@ SELECT
     a.orders_count,
     a.orders_total_sum,
     a.rate_avg,
-    (a.orders_total_sum * 0.25)::numeric(14,2)                        AS order_processing_fee,
+    (a.orders_total_sum * 0.25)::numeric(14,2) AS order_processing_fee,
     p.courier_order_sum,
     a.courier_tips_sum,
-    (p.courier_order_sum + a.courier_tips_sum * 0.95)::numeric(14,2)  AS courier_reward_sum
+    (p.courier_order_sum + a.courier_tips_sum * 0.95)::numeric(14,2) AS courier_reward_sum
 FROM agg a
 JOIN payout_agg       p ON p.courier_id       = a.courier_id
                         AND p.settlement_year  = a.settlement_year

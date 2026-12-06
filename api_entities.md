@@ -86,8 +86,7 @@ STG-таблица: `stg.deliveriessystem_couriers`.
 STG-таблица: `stg.deliveriessystem_deliveries`. Запрос:
 
 ```
-GET /deliveries?restaurant_id={X}&from={from}&to={to}
-    &sort_field=_id&sort_direction=asc&limit=N&offset=K
+GET /deliveries?restaurant_id={X}&from={from}&to={to}&sort_field=_id&sort_direction=asc&limit=N&offset=K
 ```
 
 | Поле API | Поле в JSON (`object_value`) | Куда попадает в DDS |
