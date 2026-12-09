@@ -467,8 +467,6 @@ SQL витрины — точная копия прод-`courier_ledger_create_t
 - Витрина `cdm.dm_settlement_report` рассчитывает взаиморасчёты с ресторанами, которые высчитываются на основе данных из подсистемы обработки заказов и данных по оплатам бонусами.
 - Реализован тест витрины с тестовым набором из 8 кейсов, изолированный от прода в схеме `public_test`.
 
-### 10.1 Пример Дэшборда из витрины `cdm.dm_courier_ledger`
-
-
-### 10.2 Пример Дэшборда из витрины `cdm.dm_settlement_report`
-
+### 10.1 Примеры дэшбордов
+- [Пример Дэшборда из витрины `cdm.dm_courier_ledger`](https://github.com/Kaelwyr/de-project-sprint-5/blob/working-on-project/Dashboard%20%D0%92%D0%B7%D0%B0%D0%B8%D0%BC%D0%BE%D1%80%D0%B0%D1%81%D1%87%D0%B5%D1%82%D1%8B%20%D1%81%20%D0%BA%D1%83%D1%80%D1%8C%D0%B5%D1%80%D0%B0%D0%BC%D0%B8.pdf)
+- [Пример Дэшборда из витрины `cdm.dm_settlement_report`](https://github.com/Kaelwyr/de-project-sprint-5/blob/working-on-project/Dashboard%20%D0%92%D0%B7%D0%B0%D0%B8%D0%BC%D0%BE%D1%80%D0%B0%D1%81%D1%87%D0%B5%D1%82%D1%8B%20%D1%81%20%D1%80%D0%B5%D1%81%D1%82%D0%BE%D1%80%D0%B0%D0%BD%D0%B0%D0%BC%D0%B8.pdf)
