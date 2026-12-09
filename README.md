@@ -219,14 +219,25 @@ stg.deliveriessystem_deliveries     (id PK, object_id, restaurant_id, object_val
 1. Берём батч новых `fct_deliveries.id` (`id > last_loaded ORDER BY id LIMIT 500`).
 2. Определяем «затронутые» пары `(courier_id, settlement_year, settlement_month)` — по `order_ts_id` (дата заказа).
 3. Пересчитываем агрегаты **для всех доставок** из затронутых месяцев (не только из батча — иначе суммы неполные).
-4. Upsert в `cdm.dm_courier_ledger` через `ON CONFLICT (courier_id, settlement_year, settlement_month)`.
+4. Записываем результат в `cdm.dm_courier_ledger` **без** `ON CONFLICT`: сначала весь расчёт материализуется в `TEMP TABLE _ledger_calc` (`ON COMMIT DROP`), затем отдельно выполняются:
+   - `INSERT ... WHERE NOT EXISTS (...)` — только для новых пар `(courier_id, settlement_year, settlement_month)` (sequence `id` тратится только на реально новые строки, без «скачков» при upsert);
+   - `UPDATE ... FROM _ledger_calc` — для уже существующих пар (sequence не тратится).
+   
+   После каждого батча `last_loaded_delivery_id` сохраняется в `etl_settings` и делается `commit`.
 
 **Правила расчёта зашиты в SQL:**
 
 - период — по `order_ts_id`;
-- `rate_avg` — `avg(rate) FILTER (WHERE rate IS NOT NULL)`; месяцы без единой оценки **не создают строку** (`HAVING count(rate) > 0`);
-- `orders_total_sum` — `SUM(fct_product_sales.total_sum)` по `order_id`;
-- `courier_order_sum` — по бакетам рейтинга на каждый заказ;
+- `rate_avg` — `avg(rate) FILTER (WHERE rate IS NOT NULL)`; месяцы без единой оценки **создают строку** с `rate_avg = NULL` (агрегат строится по всем доставкам месяца);
+- `orders_total_sum` — `SUM(fct_product_sales.total_sum)` по `order_id` (с `coalesce(..., 0)`);
+- `order_processing_fee = orders_total_sum * 0.25`;
+- `courier_order_sum` — сумма по бакетам рейтинга **на каждый заказ**:
+  - `rate_avg` is `NULL` → выплата за заказ `NULL`;
+  - `rate_avg < 4.0` → `GREATEST(order_total_sum * 0.05, 100)`;
+  - `rate_avg < 4.5` → `GREATEST(order_total_sum * 0.07, 150)`;
+  - `rate_avg < 4.9` → `GREATEST(order_total_sum * 0.08, 175)`;
+  - иначе → `GREATEST(order_total_sum * 0.10, 200)`;
+- `courier_tips_sum` — `sum(tip_sum)`;
 - `courier_reward_sum = courier_order_sum + courier_tips_sum * 0.95`.
 
 **Исходники:** `dags/cdm/cdm_load_dag/courier_ledger_loader.py`.
@@ -261,20 +272,30 @@ fct_product_sales                    fct_deliveries
 ### 3.7 Целевая витрина `cdm.dm_courier_ledger`
 
 ```sql
-CREATE TABLE cdm.dm_courier_ledger (
-    id                    int4 PK IDENTITY,
-    courier_id            varchar NOT NULL,
-    courier_name          varchar NOT NULL,
-    settlement_year       smallint NOT NULL,
-    settlement_month      smallint NOT NULL,
-    orders_count          int NOT NULL,
-    orders_total_sum      numeric(14,2) NOT NULL,
-    rate_avg              numeric(3,2) NOT NULL,
-    order_processing_fee  numeric(14,2) NOT NULL,
-    courier_order_sum     numeric(14,2) NOT NULL,
-    courier_tips_sum      numeric(14,2) NOT NULL,
-    courier_reward_sum    numeric(14,2) NOT NULL,
-    UNIQUE (courier_id, settlement_year, settlement_month)
+CREATE TABLE IF NOT EXISTS cdm.dm_courier_ledger (
+	id int4 GENERATED ALWAYS AS IDENTITY NOT NULL,
+	courier_id varchar NOT NULL,
+	courier_name varchar NOT NULL,
+	settlement_year smallint NOT NULL,
+	settlement_month smallint NOT NULL,
+	orders_count int NOT NULL,
+	orders_total_sum numeric(14, 2)NOT NULL,
+	rate_avg numeric(3,2),
+	order_processing_fee numeric(14,2) NOT NULL,
+	courier_order_sum numeric(14,2) DEFAULT 0 NOT NULL,
+	courier_tips_sum numeric(14,2) DEFAULT 0 NOT NULL,
+	courier_reward_sum numeric(14,2) DEFAULT 0 NOT NULL,
+	
+	CONSTRAINT dm_courier_ledger_pkey PRIMARY KEY (id),
+	CONSTRAINT dm_courier_ledger_uq UNIQUE (courier_id, settlement_year, settlement_month),
+    
+	CONSTRAINT dm_courier_ledger_year_check CHECK (settlement_year BETWEEN 2022 AND 2500),
+	CONSTRAINT dm_courier_ledger_month_check CHECK (settlement_month BETWEEN 1 AND 12),
+	CONSTRAINT dm_courier_ledger_count_check CHECK (orders_count >= 0),
+	CONSTRAINT dm_courier_ledger_orders_total_sum_check CHECK (orders_total_sum >= 0),
+	CONSTRAINT dm_courier_ledger_rate_avg_check CHECK (rate_avg >= 0 AND rate_avg <= 5),
+	CONSTRAINT dm_courier_ledger_courier_order_sum_check CHECK (courier_order_sum >= 0),
+	CONSTRAINT dm_courier_ledger_courier_tips_sum_check CHECK (courier_tips_sum >= 0)
 );
 ```
 
