@@ -1,0 +1,32 @@
+version: '3.9'
+
+services:
+  de-pg-cr-af:
+    image: cr.yandex/crp1r8pht0n0gl25aug1/de-pg-cr-af:v2026-03-12-r1
+    ports:
+      - "3000:3000"
+      - "3002:3002"
+      - "15432:5432"
+    volumes:
+      - s5t4postgresql:/var/lib/postgresql
+      - ${AIRFLOW_DAGS_DIR:-./dags}:/lessons/dags
+    environment:
+      AIRFLOW_VAR_DB_MIGRATOR_DDL_FILES_PATH: "/lessons/dags/db_migrator/init_schema_dag/ddl"
+      AIRFLOW_VAR_COURIERS_LEDGER_TEST_PATH: "/lessons/dags/tests/courier_ledger_test/sql"
+      AIRFLOW_VAR_COURIER_LEDGER_SQL_PATH:   "/lessons/dags/cdm/cdm_load_dag"
+    restart: unless-stopped
+
+  metabase:
+    image: metabase/metabase
+    ports:
+      - "3333:3000"
+    volumes:
+      - ./metabase-data:/metabase-data 
+    environment:
+      - MB_DB_TYPE=h2
+      - MB_DB_FILE=/metabase-data/metabase
+    restart: unless-stopped
+
+volumes:
+  s5t4postgresql:
+  postgres_test_data:
