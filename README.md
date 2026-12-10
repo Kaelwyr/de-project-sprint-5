@@ -244,30 +244,8 @@ stg.deliveriessystem_deliveries     (id PK, object_id, restaurant_id, object_val
 
 ### 3.6 Модель данных DDS (ER-диаграмма)
 
-```
-                 dm_users (id, user_id, name)
-                          ▲
-                          │
-dm_restaurants ◄── dm_orders ──► dm_timestamps
-(id, restaurant_id,   (id, order_key,   (id, ts, year,
- name, active_from,    order_status,     month, day,
- active_to)            timestamp_id,     date, time)
-                       user_id,
-                       restaurant_id)
-                          ▲
-                          │
-       ┌──────────────────┴──────────────────┐
-       │                                     │
-fct_product_sales                    fct_deliveries
-(id, product_id, order_id,           (id, delivery_id,
- count, price, total_sum,             order_ts_id, delivery_ts_id,
- bonus_payment, bonus_grant)          order_id, restaurant_id,
-                                      courier_id, address,
-                                      rate, tip_sum)
-                                            ▲
-                                            │
-                                     dm_couriers (id, courier_id, courier_name)
-```
+<img width="898" height="872" alt="image" src="https://github.com/user-attachments/assets/3c7692f7-bd06-4868-b835-5c3d2e0ee1c1" />
+
 
 ### 3.7 Целевая витрина `cdm.dm_courier_ledger`
 
