@@ -20,9 +20,9 @@
   - `order_processing_fee = orders_total_sum * 0.25`
   - `courier_order_sum` — по бакетам среднего рейтинга, применённым к **каждому заказу**:
     - `rate_avg < 4.0` → `GREATEST(order_total_sum * 0.05, 100)`
-    - `rate_avg < 4.5` → `GREATEST(order_total_sum * 0.07, 200)`
-    - `rate_avg < 4.9` → `GREATEST(order_total_sum * 0.08, 500)`
-    - иначе → `GREATEST(order_total_sum * 0.10, 700)`
+    - `rate_avg < 4.5` → `GREATEST(order_total_sum * 0.07, 150)`
+    - `rate_avg < 4.9` → `GREATEST(order_total_sum * 0.08, 175)`
+    - иначе → `GREATEST(order_total_sum * 0.10, 200)`
   - `courier_reward_sum = courier_order_sum + courier_tips_sum * 0.95`
 - **Идемпотентность** — повторный запуск DAG'ов не создаёт дублей и не искажает суммы.
 
